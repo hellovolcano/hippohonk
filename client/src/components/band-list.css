@@ -98,6 +98,13 @@
   padding: var(--spacing-xs) var(--spacing-md);
 }
 
+/* Sits above .band-rank, which is absolutely positioned over the whole row. */
+.remove-from-lineup-button {
+  position: relative;
+  z-index: 1;
+  font-size: 12px;
+}
+
 .band-container {
   display: flex;
   margin-right: var(--spacing-xs);

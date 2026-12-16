@@ -5,6 +5,7 @@ import RecommendRoundedIcon from "@mui/icons-material/RecommendRounded";
 import { useAuth } from "../auth";
 import StyledPagination from "./common/styled-pagination";
 import DropDown from "./common/forms/drop-down";
+import { confirmAndRemoveFromLineup } from "../utils/lineups";
 import "./band-review-table.css";
 
 const BANDS_PER_PAGE = 10;
@@ -114,6 +115,25 @@ const RATING_SELECT_OPTIONS = [
   { value: "5", label: "5" },
 ];
 
+// Admin-only. Only real rows that are linked to the festival (have a lineup
+// `id`) can be removed; a blank new row hasn't been added to the lineup yet.
+const RemoveFromLineupCell = ({ row, table }) => {
+  const band = row.original;
+  if (band.isNew || !band.id) return null;
+
+  return (
+    <button
+      type="button"
+      className="review-remove-button"
+      onClick={() => table.options.meta?.removeFromLineup(band)}
+      disabled={table.options.meta?.saving}
+      aria-label={`Remove ${band.name} from lineup`}
+    >
+      Remove
+    </button>
+  );
+};
+
 // Factory rather than a fixed component: in Listening Party Mode a single
 // admin edits every reviewer's column, so each column's cell needs its own
 // userId baked in rather than always writing the logged-in user's rating.
@@ -166,7 +186,7 @@ const ReviewTableGrid = ({ columns, data, meta, hideOtherReviewers, listeningPar
           {table.getHeaderGroups().map((headerGroup) => (
             <tr key={headerGroup.id}>
               {headerGroup.headers.map((header) => (
-                <th key={header.id}>
+                <th key={header.id} className={header.column.id === "actions" ? "review-col-actions" : undefined}>
                   {header.isPlaceholder ? null : <table.FlexRender header={header} />}
                 </th>
               ))}
@@ -189,8 +209,9 @@ const ReviewTableGrid = ({ columns, data, meta, hideOtherReviewers, listeningPar
   );
 };
 
-const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoading, festivalId, onStateChange, hideOtherReviewers = false, listeningPartyMode = false }, ref) => {
-  const { user } = useAuth();
+const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoading, festivalId, onStateChange, onLineupRemoved, hideOtherReviewers = false, listeningPartyMode = false }, ref) => {
+  const { user, isAdmin } = useAuth();
+  const canRemoveFromLineup = isAdmin && !!festivalId;
   const [bands, setBands] = useState(initialBands || []);
   const [reviewers, setReviewers] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -422,8 +443,17 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
       });
     });
 
+    // Last, so it doesn't shift the nth-child column widths in band-review-table.css
+    if (canRemoveFromLineup) {
+      cols.push({
+        id: "actions",
+        header: "",
+        cell: RemoveFromLineupCell,
+      });
+    }
+
     return cols;
-  }, [displayedReviewers, user?.id, ratingsCache, ratingEdits, bandFieldEdits, ratingSort, listeningPartyMode]);
+  }, [displayedReviewers, user?.id, ratingsCache, ratingEdits, bandFieldEdits, ratingSort, listeningPartyMode, canRemoveFromLineup]);
 
   // Guards against a double-fire (e.g. Enter then blur) creating the same row twice
   const creatingRowsRef = useRef(new Set());
@@ -456,19 +486,22 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
 
       const created = await res.json();
 
+      let lineupId;
       if (festivalId) {
-        await fetch("/api/lineups", {
+        const lineupRes = await fetch("/api/lineups", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
           body: JSON.stringify({ festival_id: festivalId, band_id: created.id }),
         });
+        if (lineupRes.ok) lineupId = (await lineupRes.json()).id;
       }
 
       setBands((old) =>
         old.map((b) =>
           b.band_id === tempId
             ? {
+                id: lineupId,
                 band_id: created.id,
                 name: created.name,
                 location: created.location,
@@ -517,7 +550,40 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
     }
   };
 
+  const removeFromLineup = async (band) => {
+    setError("");
+    try {
+      const removed = await confirmAndRemoveFromLineup(band);
+      if (!removed) return;
+
+      // Drop the row and any unsaved edits for it, so auto-save doesn't try
+      // to write them after the band has left this festival's lineup.
+      setBands((old) => old.filter((b) => b.id !== band.id));
+      // Removing the only row on the last page would otherwise leave us on an empty page
+      const lastPage = Math.max(1, Math.ceil((bands.length - 1) / BANDS_PER_PAGE));
+      setCurrentPage((page) => Math.min(page, lastPage));
+      setBandFieldEdits((old) => {
+        if (!(band.band_id in old)) return old;
+        const next = { ...old };
+        delete next[band.band_id];
+        return next;
+      });
+      setRatingEdits((old) => {
+        if (!(band.band_id in old)) return old;
+        const next = { ...old };
+        delete next[band.band_id];
+        return next;
+      });
+
+      onLineupRemoved?.(band.id);
+    } catch (e) {
+      setError(e.message || "Failed to remove band from lineup");
+    }
+  };
+
   const tableMeta = {
+    saving,
+    removeFromLineup,
     updateReviewerRating: (bandId, userId, newValue) => {
       setRatingEdits((old) => {
         const originalValue = ratingsCache[bandId]?.[userId] ?? null;
@@ -639,17 +705,20 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
         bandBatchResult.filter((b) => b.client_id).map((b) => [b.client_id, b])
       );
 
-      // Add newly created bands to this festival's lineup
+      // Add newly created bands to this festival's lineup, keeping each new
+      // lineup row's id (band id -> lineup id) so it can be removed later.
+      const lineupIdByBandId = new Map();
       if (festivalId && newBandByClientId.size > 0) {
         await Promise.all(
-          Array.from(newBandByClientId.values()).map((b) =>
-            fetch("/api/lineups", {
+          Array.from(newBandByClientId.values()).map(async (b) => {
+            const lineupRes = await fetch("/api/lineups", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               credentials: "include",
               body: JSON.stringify({ festival_id: festivalId, band_id: b.id }),
-            })
-          )
+            });
+            if (lineupRes.ok) lineupIdByBandId.set(b.id, (await lineupRes.json()).id);
+          })
         );
       }
 
@@ -727,6 +796,7 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
             if (!created) return b; // still-blank row, untouched
             const ratingUpdate = ratingsBatchResult.find((r) => r.id === created.id);
             return {
+              id: lineupIdByBandId.get(created.id),
               band_id: created.id,
               name: created.name,
               location: created.location,

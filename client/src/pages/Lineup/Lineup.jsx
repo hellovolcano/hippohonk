@@ -3,6 +3,7 @@ import BandList from '../../components/band-list'
 import BandReviewTable from '../../components/band-review-table'
 import Button from '../../components/common/forms/button'
 import { useAuth } from '../../auth'
+import { confirmAndRemoveFromLineup } from '../../utils/lineups'
 
 import { useParams } from 'react-router-dom'
 import './lineup.css'
@@ -55,6 +56,32 @@ const SingleLineup = props => {
 
     const canReview = isLoggedIn && isReviewer
 
+    // List view: nothing local to preserve, so just drop the row.
+    const removeFromLineup = async (band) => {
+        try {
+            const removed = await confirmAndRemoveFromLineup(band)
+            if (removed) setBands((prev) => prev.filter((b) => b.id !== band.id))
+        } catch (err) {
+            console.log(err.message)
+            window.alert(err.message)
+        }
+    }
+
+    // Review mode: the table drops the row itself. We don't update `bands`
+    // right away, because a new `bands` array resets the review table (losing
+    // its unsaved edits and current page). Instead we remember the removal and
+    // apply it when leaving review mode, so the list view doesn't show the band.
+    const removedInReviewRef = useRef(new Set())
+
+    const toggleReviewMode = () => {
+        if (reviewMode && removedInReviewRef.current.size > 0) {
+            const removed = removedInReviewRef.current
+            removedInReviewRef.current = new Set()
+            setBands((prev) => prev.filter((b) => !removed.has(b.id)))
+        }
+        setReviewMode((mode) => !mode)
+    }
+
     return(
         <div>
             {canReview && (
@@ -90,7 +117,7 @@ const SingleLineup = props => {
                                     : `Save${reviewState.dirtyCount > 0 ? ` (${reviewState.dirtyCount})` : ""}`}
                             </Button>
                         )}
-                        <Button onClick={() => setReviewMode((mode) => !mode)}>
+                        <Button onClick={toggleReviewMode}>
                             {reviewMode ? "Exit Review Mode" : "Review Mode"}
                         </Button>
                     </div>
@@ -104,11 +131,17 @@ const SingleLineup = props => {
                     isLoading={isLoading}
                     festivalId={festivalId}
                     onStateChange={setReviewState}
+                    onLineupRemoved={(lineupId) => removedInReviewRef.current.add(lineupId)}
                     hideOtherReviewers={hideOtherReviewers}
                     listeningPartyMode={listeningPartyMode && isAdmin}
                 />
             ) : (
-                <BandList bands={bands} isLoading={isLoading} title={title} />
+                <BandList
+                    bands={bands}
+                    isLoading={isLoading}
+                    title={title}
+                    onRemoveFromLineup={removeFromLineup}
+                />
             )}
         </div>
     )
