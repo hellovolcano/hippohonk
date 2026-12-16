@@ -7,7 +7,7 @@
     "heroku-postbuild": "npm run build",
     "start": "node server/server.js",
     "dev": "concurrently \"cd server && npm run dev\" \"cd client && npm start\"",
-    "install": "cd server && npm i && cd ../client && npm i",
+    "install": "cd server && npm i && cd ../client && npm i --include=dev",
     "build": "cd client && npm run build",
     "test": "cd server && npm test && cd ../client && npm test"
   },
