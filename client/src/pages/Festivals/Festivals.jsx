@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { formatFestivalDate } from "../../utils/formatDate";
 
 const Festivals = () => {
   const [festivals, setFestivals] = useState([]);
@@ -38,7 +39,7 @@ const Festivals = () => {
           {festivals.map((festival) => (
             <li key={festival.id}>
               <a href={`/festivals/${festival.slug}`}>{festival.name}</a>
-              {festival.date && ` — ${festival.date}`}
+              {festival.date && ` — ${formatFestivalDate(festival.date)}`}
             </li>
           ))}
         </ul>

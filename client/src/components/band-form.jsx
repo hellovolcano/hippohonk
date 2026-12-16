@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import InputField from "../components/common/forms/input-field";
 import Button from "../components/common/forms/button";
 import DropDown from "../components/common/forms/drop-down";
+import { formatFestivalDate } from "../utils/formatDate";
 
 const BandForm = ({
   mode = "create",
@@ -277,9 +278,9 @@ const BandForm = ({
 
   const festivalOptions = festivals.map((f) => ({
     value: f.id,
-    label: `${f.name} (${String(f.date).slice(0, 10)})`,
+    label: `${f.name} (${formatFestivalDate(f.date)})`,
     id: f.id,
-    name: `${f.name} (${String(f.date).slice(0, 10)})`,
+    name: `${f.name} (${formatFestivalDate(f.date)})`,
   }));
 
   return (
