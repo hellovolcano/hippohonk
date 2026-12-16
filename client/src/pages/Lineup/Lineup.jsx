@@ -8,6 +8,11 @@ import { confirmAndRemoveFromLineup } from '../../utils/lineups'
 import { useParams } from 'react-router-dom'
 import './lineup.css'
 
+const fetchLineup = async (festivalId) => {
+    const res = await fetch('/api/lineups/' + festivalId)
+    if (!res.ok) throw new Error('Failed to load lineup')
+    return res.json()
+}
 
 
 const SingleLineup = props => {
@@ -22,6 +27,7 @@ const SingleLineup = props => {
     const [reviewState, setReviewState] = useState({ dirtyCount: 0, saving: false })
     const [hideOtherReviewers, setHideOtherReviewers] = useState(false)
     const [listeningPartyMode, setListeningPartyMode] = useState(false)
+    const [exitingReview, setExitingReview] = useState(false)
     const reviewTableRef = useRef(null)
 
     const toggleListeningPartyMode = () => {
@@ -42,12 +48,10 @@ const SingleLineup = props => {
                 setTitle(data.name)
                 setFestivalId(fest_id)
 
-                fetch('/api/lineups/' + fest_id)
-                    .then((response) => response.json())
-                    .then((data) => {
-                        setBands(data)
-                        setIsLoading(false)
-                    })
+                return fetchLineup(fest_id).then((data) => {
+                    setBands(data)
+                    setIsLoading(false)
+                })
             })
             .catch((err) => {
                 console.log(err.message)
@@ -67,19 +71,33 @@ const SingleLineup = props => {
         }
     }
 
-    // Review mode: the table drops the row itself. We don't update `bands`
-    // right away, because a new `bands` array resets the review table (losing
-    // its unsaved edits and current page). Instead we remember the removal and
-    // apply it when leaving review mode, so the list view doesn't show the band.
-    const removedInReviewRef = useRef(new Set())
-
-    const toggleReviewMode = () => {
-        if (reviewMode && removedInReviewRef.current.size > 0) {
-            const removed = removedInReviewRef.current
-            removedInReviewRef.current = new Set()
-            setBands((prev) => prev.filter((b) => !removed.has(b.id)))
+    // The review table keeps its own working copy of the bands (edits, new
+    // rows, removals, ratings), and `bands` here isn't touched while it's open,
+    // since a new `bands` array would reset the table mid-edit. So on the way
+    // out we flush any not-yet-auto-saved edits, then re-fetch the lineup, so
+    // the list view (names, average ratings, order, removed bands) is current.
+    const toggleReviewMode = async () => {
+        if (!reviewMode) {
+            setReviewMode(true)
+            return
         }
-        setReviewMode((mode) => !mode)
+
+        setExitingReview(true)
+        try {
+            const saved = await (reviewTableRef.current?.save() ?? true)
+            // Stay in review mode so the table's save error stays visible and
+            // the unsaved edits aren't thrown away.
+            if (!saved) return
+
+            setIsLoading(true)
+            setReviewMode(false)
+            setBands(await fetchLineup(festivalId))
+        } catch (err) {
+            console.log(err.message)
+        } finally {
+            setIsLoading(false)
+            setExitingReview(false)
+        }
     }
 
     return(
@@ -117,8 +135,11 @@ const SingleLineup = props => {
                                     : `Save${reviewState.dirtyCount > 0 ? ` (${reviewState.dirtyCount})` : ""}`}
                             </Button>
                         )}
-                        <Button onClick={toggleReviewMode}>
-                            {reviewMode ? "Exit Review Mode" : "Review Mode"}
+                        {/* Disabled mid-save so exiting can't start a second,
+                            overlapping save of the same edits (which could
+                            create a new band twice). */}
+                        <Button onClick={toggleReviewMode} disabled={exitingReview || reviewState.saving}>
+                            {exitingReview ? "Saving…" : reviewMode ? "Exit Review Mode" : "Review Mode"}
                         </Button>
                     </div>
                 </div>
@@ -131,7 +152,6 @@ const SingleLineup = props => {
                     isLoading={isLoading}
                     festivalId={festivalId}
                     onStateChange={setReviewState}
-                    onLineupRemoved={(lineupId) => removedInReviewRef.current.add(lineupId)}
                     hideOtherReviewers={hideOtherReviewers}
                     listeningPartyMode={listeningPartyMode && isAdmin}
                 />

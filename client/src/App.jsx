@@ -16,10 +16,12 @@ import Profile from './pages/Profile/Profile';
 import ManageUsers from './pages/ManageUsers/ManageUsers';
 import ManageFestivals from './pages/ManageFestivals/ManageFestivals';
 import AddBand from './pages/AddBand/AddBand';
+import { AuthProvider } from './auth';
 
 function App() {
   return (
     <ThemeProvider theme={theme}>
+      <AuthProvider>
       <div>
         <Header/>
         <Routes>
@@ -38,6 +40,7 @@ function App() {
         </Routes>
         <Footer/>
       </div>
+      </AuthProvider>
     </ThemeProvider>
 
     

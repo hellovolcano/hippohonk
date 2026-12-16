@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "../../auth";
 
 import InputField from "../../components/common/forms/input-field";
 import Button from "../../components/common/forms/button";
 
 const Signup = () => {
   const navigate = useNavigate();
+  const { refresh } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [status, setStatus] = useState(null);
@@ -27,6 +29,8 @@ const Signup = () => {
         throw new Error(err.message || "Signup failed");
       }
 
+      // Signup also logs the user in server-side; pick that up before navigating.
+      await refresh();
       navigate("/");
     } catch (err) {
       setStatus(err.message);

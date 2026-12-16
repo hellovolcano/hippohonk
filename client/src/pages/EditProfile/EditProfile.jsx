@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "../../auth";
 
 import InputField from "../../components/common/forms/input-field";
 import Button from "../../components/common/forms/button";
 
 const EditProfile = () => {
   const navigate = useNavigate();
+  const { refresh } = useAuth();
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [description, setDescription] = useState("");
@@ -57,6 +59,8 @@ const EditProfile = () => {
       }
 
       const data = await res.json();
+      // Keeps the header greeting ("Well hello, …") in sync with the new name
+      await refresh();
       navigate(`/profile/${data.id}`);
     } catch (err) {
       setStatus(err.message);

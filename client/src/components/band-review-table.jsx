@@ -209,7 +209,7 @@ const ReviewTableGrid = ({ columns, data, meta, hideOtherReviewers, listeningPar
   );
 };
 
-const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoading, festivalId, onStateChange, onLineupRemoved, hideOtherReviewers = false, listeningPartyMode = false }, ref) => {
+const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoading, festivalId, onStateChange, hideOtherReviewers = false, listeningPartyMode = false }, ref) => {
   const { user, isAdmin } = useAuth();
   const canRemoveFromLineup = isAdmin && !!festivalId;
   const [bands, setBands] = useState(initialBands || []);
@@ -574,8 +574,6 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
         delete next[band.band_id];
         return next;
       });
-
-      onLineupRemoved?.(band.id);
     } catch (e) {
       setError(e.message || "Failed to remove band from lineup");
     }
@@ -658,8 +656,11 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
     });
   };
 
+  // Resolves true if everything pending was saved (or there was nothing to
+  // save), false if the save failed — the parent uses this to decide whether
+  // it's safe to leave review mode.
   const handleSave = async () => {
-    if (dirtyCount === 0) return;
+    if (dirtyCount === 0) return true;
 
     setSaving(true);
     setError("");
@@ -874,8 +875,10 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
         });
         return next;
       });
+      return true;
     } catch (e) {
       setError(e.message || "Failed to save changes");
+      return false;
     } finally {
       setSaving(false);
     }
