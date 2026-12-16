@@ -3,6 +3,7 @@ const sequelize = require('../../config/connection')
 const { Band, Festival, Lineup, Rating } = require('../../models')
 const Sequelize = require('sequelize')
 const requireReviewer = require('../../middleware/reviewer')
+const requireAdmin = require('../../middleware/admin')
 const { getArtistImage } = require('../../services/spotify')
 
 // find all lineups (optionally filtered by band_id or festival_id)
@@ -90,6 +91,28 @@ router.post('/', requireReviewer, async (req, res) => {
             festival_id: req.body.festival_id
         })
         res.json(lineup)
+    } catch (err) {
+        console.log(err)
+        res.status(500).json({ message: 'Server error' })
+    }
+})
+
+// remove a band from a festival's lineup (the band itself and its ratings are kept)
+// DELETE /api/lineups/:id — note :id here is the lineup row's own id, unlike
+// GET /:id above, which takes a festival id.
+router.delete('/:id', requireAdmin, async (req, res) => {
+    try {
+        const lineupId = Number(req.params.id)
+        if (!Number.isInteger(lineupId)) {
+            return res.status(400).json({ message: 'Invalid lineup id' })
+        }
+
+        const deletedCount = await Lineup.destroy({ where: { id: lineupId } })
+        if (deletedCount === 0) {
+            return res.status(404).json({ message: 'Lineup not found' })
+        }
+
+        res.status(204).end()
     } catch (err) {
         console.log(err)
         res.status(500).json({ message: 'Server error' })

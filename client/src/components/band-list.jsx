@@ -5,6 +5,7 @@ import RecommendRoundedIcon from '@mui/icons-material/RecommendRounded'
 import SectionWrapper from './common/section-wrapper'
 import StyledPagination from './common/styled-pagination'
 import DropDown from './common/forms/drop-down'
+import Button from './common/forms/button'
 import BandImage from './band-image'
 import { useAuth } from '../auth'
 import './band-list.css'
@@ -80,10 +81,24 @@ const AddToFestivalControl = ({ band }) => {
     )
 }
 
-const BandList = ({bands, isLoading, title, showAddToFestival = false}) => {
-    const { isLoggedIn, isReviewer } = useAuth()
+const BandList = ({bands, isLoading, title, showAddToFestival = false, onRemoveFromLineup}) => {
+    const { isLoggedIn, isReviewer, isAdmin } = useAuth()
 
     const [currentPage, setCurrentPage] = useState(1)
+    const [removingId, setRemovingId] = useState(null)
+
+    // Only offered on a festival's lineup page (where the parent passes
+    // onRemoveFromLineup and each row carries its lineup `id`), and only to admins.
+    const canRemoveFromLineup = isAdmin && typeof onRemoveFromLineup === 'function'
+
+    const handleRemove = async (band) => {
+        setRemovingId(band.id)
+        try {
+            await onRemoveFromLineup(band)
+        } finally {
+            setRemovingId(null)
+        }
+    }
     const [bandsPerPage] = useState(10)
     const [search, setSearch] = useState('')
 
@@ -143,9 +158,21 @@ const BandList = ({bands, isLoading, title, showAddToFestival = false}) => {
                             </div>
                         </div>
                         </a>
-                        {showAddToFestival && isLoggedIn && isReviewer && (
+                        {((showAddToFestival && isLoggedIn && isReviewer) || (canRemoveFromLineup && band.id)) && (
                             <div className="band-row-actions">
-                                <AddToFestivalControl band={band} />
+                                {showAddToFestival && isLoggedIn && isReviewer && (
+                                    <AddToFestivalControl band={band} />
+                                )}
+                                {canRemoveFromLineup && band.id && (
+                                    <Button
+                                        variant="secondary"
+                                        className="remove-from-lineup-button"
+                                        onClick={() => handleRemove(band)}
+                                        disabled={removingId === band.id}
+                                    >
+                                        {removingId === band.id ? 'Removing…' : 'Remove from Lineup'}
+                                    </Button>
+                                )}
                             </div>
                         )}
                         <span className="band-rank">{currentPage === 1 ? i + 1 : i + 1 + rankMultiplier}</span>

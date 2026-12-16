@@ -8,7 +8,9 @@ jest.mock("../services/spotify", () => ({
 const request = require("supertest");
 const { app } = require("../app");
 const { getArtistImage } = require("../services/spotify");
-const { createBand, createFestival, createLineup } = require("./helpers/factories");
+const { Band, Lineup } = require("../models");
+const { agentLoggedInAs } = require("./helpers/auth");
+const { createUser, createBand, createFestival, createLineup } = require("./helpers/factories");
 
 beforeEach(() => {
   getArtistImage.mockReset();
@@ -68,5 +70,51 @@ describe("GET /api/lineups", () => {
     expect(res.status).toBe(200);
     expect(res.body).toHaveLength(1);
     expect(res.body[0].band_id).toBe(bandA.id);
+  });
+});
+
+describe("DELETE /api/lineups/:id", () => {
+  it("401s when logged out", async () => {
+    const lineup = await createLineup();
+    const res = await request(app).delete(`/api/lineups/${lineup.id}`);
+    expect(res.status).toBe(401);
+    expect(await Lineup.findByPk(lineup.id)).not.toBeNull();
+  });
+
+  it("403s for a reviewer who isn't an admin", async () => {
+    const { user, password } = await createUser({ reviewer: true, admin: false });
+    const agent = await agentLoggedInAs(user, password);
+    const lineup = await createLineup();
+
+    const res = await agent.delete(`/api/lineups/${lineup.id}`);
+    expect(res.status).toBe(403);
+    expect(await Lineup.findByPk(lineup.id)).not.toBeNull();
+  });
+
+  it("lets an admin remove a band from the lineup, keeping the band itself", async () => {
+    const { user, password } = await createUser({ admin: true });
+    const agent = await agentLoggedInAs(user, password);
+    const lineup = await createLineup();
+
+    const res = await agent.delete(`/api/lineups/${lineup.id}`);
+    expect(res.status).toBe(204);
+    expect(await Lineup.findByPk(lineup.id)).toBeNull();
+    expect(await Band.findByPk(lineup.band_id)).not.toBeNull();
+  });
+
+  it("404s for a lineup that doesn't exist", async () => {
+    const { user, password } = await createUser({ admin: true });
+    const agent = await agentLoggedInAs(user, password);
+
+    const res = await agent.delete("/api/lineups/999999");
+    expect(res.status).toBe(404);
+  });
+
+  it("400s for a non-numeric id", async () => {
+    const { user, password } = await createUser({ admin: true });
+    const agent = await agentLoggedInAs(user, password);
+
+    const res = await agent.delete("/api/lineups/not-a-number");
+    expect(res.status).toBe(400);
   });
 });
