@@ -119,6 +119,11 @@
   min-width: 90px;
 }
 
+.review-empty-state {
+  padding: var(--spacing-lg);
+  text-align: center;
+}
+
 /* Admin-only remove column, always last. Listed once per table mode so it
    outranks each mode's own nth-child(n + …) reviewer-column widths above. */
 .review-table th.review-col-actions,

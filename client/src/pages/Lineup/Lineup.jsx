@@ -28,6 +28,7 @@ const SingleLineup = props => {
     const [hideOtherReviewers, setHideOtherReviewers] = useState(false)
     const [listeningPartyMode, setListeningPartyMode] = useState(false)
     const [exitingReview, setExitingReview] = useState(false)
+    const [hideRatedByMe, setHideRatedByMe] = useState(false)
     const reviewTableRef = useRef(null)
 
     const toggleListeningPartyMode = () => {
@@ -119,6 +120,14 @@ const SingleLineup = props => {
                                         {listeningPartyMode ? "Exit Listening Party Mode" : "Listening Party Mode"}
                                     </Button>
                                 )}
+                                <label className="toolbar-checkbox">
+                                    <input
+                                        type="checkbox"
+                                        checked={hideRatedByMe}
+                                        onChange={(e) => setHideRatedByMe(e.target.checked)}
+                                    />
+                                    Hide bands I've rated
+                                </label>
                             </>
                         )}
                     </div>
@@ -153,6 +162,7 @@ const SingleLineup = props => {
                     festivalId={festivalId}
                     onStateChange={setReviewState}
                     hideOtherReviewers={hideOtherReviewers}
+                    hideRatedByMe={hideRatedByMe}
                     listeningPartyMode={listeningPartyMode && isAdmin}
                 />
             ) : (

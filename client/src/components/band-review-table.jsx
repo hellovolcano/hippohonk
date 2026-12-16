@@ -115,6 +115,20 @@ const RATING_SELECT_OPTIONS = [
   { value: "5", label: "5" },
 ];
 
+// Clickable column header shared by every sortable column (name, average
+// rating, each reviewer). The arrow only shows on the column currently sorted.
+const SortHeader = ({ label, sortKey, sort, onToggle }) => {
+  const active = sort?.key === sortKey;
+  return (
+    <button type="button" className="review-sort-button" onClick={() => onToggle(sortKey)}>
+      {label}
+      <span className="review-sort-arrow">
+        {active ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}
+      </span>
+    </button>
+  );
+};
+
 // Admin-only. Only real rows that are linked to the festival (have a lineup
 // `id`) can be removed; a blank new row hasn't been added to the lineup yet.
 const RemoveFromLineupCell = ({ row, table }) => {
@@ -209,7 +223,7 @@ const ReviewTableGrid = ({ columns, data, meta, hideOtherReviewers, listeningPar
   );
 };
 
-const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoading, festivalId, onStateChange, hideOtherReviewers = false, listeningPartyMode = false }, ref) => {
+const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoading, festivalId, onStateChange, hideOtherReviewers = false, hideRatedByMe = false, listeningPartyMode = false }, ref) => {
   const { user, isAdmin } = useAuth();
   const canRemoveFromLineup = isAdmin && !!festivalId;
   const [bands, setBands] = useState(initialBands || []);
@@ -218,7 +232,8 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
   const [error, setError] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [saving, setSaving] = useState(false);
-  const [ratingSort, setRatingSort] = useState(null); // null | "asc" | "desc"
+  // null, or { key: "name" | "average_rating" | "reviewer_<userId>", dir: "asc" | "desc" }
+  const [sort, setSort] = useState(null);
 
   // Bumped on every field/rating commit, so the auto-save debounce below can
   // reset its timer even when an edit doesn't change dirtyCount's value
@@ -284,38 +299,82 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
     };
   }, []);
 
-  // Sort by average rating, if requested. Bands without a rating yet always
-  // sort to the end, regardless of direction (matches the rest of the app).
-  const sortedBands = useMemo(() => {
-    if (!ratingSort) return bands;
+  // "Hide bands I've rated" goes by *saved* ratings, not pending edits, so a
+  // row doesn't vanish while you're still picking its rating. It drops out
+  // once auto-save stores it. New, unsaved rows are never hidden.
+  const visibleBands = useMemo(() => {
+    if (!hideRatedByMe || !user) return bands;
+    return bands.filter((b) => b.isNew || ratingsCache[b.band_id]?.[user.id] == null);
+  }, [bands, hideRatedByMe, user, ratingsCache]);
 
-    return bands
-      .map((band, index) => ({ band, index }))
+  // Sorts by band name, average rating, or any one reviewer's rating. Like the
+  // filter above, it uses saved values, so rows re-sort after a save rather
+  // than jumping around mid-edit. Bands with no value (unrated, or a blank
+  // new row) always sort to the end, whichever direction (matches the rest
+  // of the app).
+  const sortedBands = useMemo(() => {
+    if (!sort) return visibleBands;
+
+    const valueFor = (band) => {
+      if (sort.key === "name") {
+        const name = (band.name || "").trim();
+        return name || null;
+      }
+      if (sort.key === "average_rating") {
+        return band.average_rating == null ? null : Number(band.average_rating);
+      }
+      const userId = Number(sort.key.replace("reviewer_", ""));
+      return ratingsCache[band.band_id]?.[userId] ?? null;
+    };
+
+    return visibleBands
+      .map((band, index) => ({ band, index, value: valueFor(band) }))
       .sort((x, y) => {
-        const a = x.band.average_rating;
-        const b = y.band.average_rating;
+        const a = x.value;
+        const b = y.value;
         if (a == null && b == null) return x.index - y.index;
         if (a == null) return 1;
         if (b == null) return -1;
-        return ratingSort === "asc" ? a - b : b - a;
+        const cmp =
+          typeof a === "string"
+            ? a.localeCompare(b, undefined, { sensitivity: "base" })
+            : a - b;
+        return (sort.dir === "asc" ? cmp : -cmp) || x.index - y.index;
       })
       .map(({ band }) => band);
-  }, [bands, ratingSort]);
+  }, [visibleBands, sort, ratingsCache]);
 
-  const numPages = Math.max(1, Math.ceil(bands.length / BANDS_PER_PAGE));
+  const numPages = Math.max(1, Math.ceil(sortedBands.length / BANDS_PER_PAGE));
   const pagedBands = useMemo(() => {
     const start = (currentPage - 1) * BANDS_PER_PAGE;
     return sortedBands.slice(start, start + BANDS_PER_PAGE);
   }, [sortedBands, currentPage]);
 
-  const toggleRatingSort = () => {
+  // First click on a column sorts ascending (A→Z, lowest→highest), clicking
+  // the same column again flips it.
+  const toggleSort = (key) => {
     setCurrentPage(1);
-    setRatingSort((prev) => (prev === "asc" ? "desc" : "asc"));
+    setSort((prev) =>
+      prev?.key === key ? { key, dir: prev.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" }
+    );
   };
 
-  // Fetch ratings for whichever real (non-new) bands on this page haven't been loaded yet
   useEffect(() => {
-    const idsToLoad = pagedBands
+    setCurrentPage(1);
+  }, [hideRatedByMe]);
+
+  // Rows can disappear from under the current page (rated while hidden,
+  // removed from the lineup), so don't leave it pointing past the last page.
+  useEffect(() => {
+    if (currentPage > numPages) setCurrentPage(numPages);
+  }, [currentPage, numPages]);
+
+  // Ratings for the whole lineup are loaded up front, not a page at a time,
+  // since sorting by a reviewer and "Hide bands I've rated" both need every
+  // band's ratings. Only bands not already loaded are fetched, so a band
+  // added mid-review is picked up without refetching the rest.
+  useEffect(() => {
+    const idsToLoad = bands
       .filter((b) => !b.isNew)
       .map((b) => b.band_id)
       .filter((id) => !loadedBandIdsRef.current.has(id));
@@ -349,7 +408,7 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
     return () => {
       cancelled = true;
     };
-  }, [pagedBands]);
+  }, [bands]);
 
   // Active reviewers get a column; so does the current user, even if not
   // flagged "active", so they can always see/manage their own existing review.
@@ -370,7 +429,7 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
       {
         id: "name",
         accessorFn: (band) => bandFieldEdits[band.band_id]?.name ?? band.name ?? "",
-        header: "Band Name",
+        header: () => <SortHeader label="Band Name" sortKey="name" sort={sort} onToggle={toggleSort} />,
         cell: EditableNameCell,
       },
       {
@@ -410,12 +469,7 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
         id: "average_rating",
         accessorFn: (band) => band.average_rating,
         header: () => (
-          <button type="button" className="review-sort-button" onClick={toggleRatingSort}>
-            Average Rating
-            <span className="review-sort-arrow">
-              {ratingSort === "asc" ? " ▲" : ratingSort === "desc" ? " ▼" : ""}
-            </span>
-          </button>
+          <SortHeader label="Average Rating" sortKey="average_rating" sort={sort} onToggle={toggleSort} />
         ),
         cell: (info) => (
           <Chip
@@ -438,7 +492,14 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
           if (edited !== undefined) return edited;
           return ratingsCache[band.band_id]?.[reviewer.id] ?? null;
         },
-        header: reviewer.first_name || `User #${reviewer.id}`,
+        header: () => (
+          <SortHeader
+            label={reviewer.first_name || `User #${reviewer.id}`}
+            sortKey={`reviewer_${reviewer.id}`}
+            sort={sort}
+            onToggle={toggleSort}
+          />
+        ),
         cell: isEditable ? makeEditableRatingCell(reviewer.id) : ReadOnlyRatingCell,
       });
     });
@@ -453,7 +514,15 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
     }
 
     return cols;
-  }, [displayedReviewers, user?.id, ratingsCache, ratingEdits, bandFieldEdits, ratingSort, listeningPartyMode, canRemoveFromLineup]);
+  }, [displayedReviewers, user?.id, ratingsCache, ratingEdits, bandFieldEdits, sort, listeningPartyMode, canRemoveFromLineup]);
+
+  // If the column being sorted by gets hidden ("Hide Other Reviewers"),
+  // drop the sort rather than keep ordering by a column you can't see.
+  useEffect(() => {
+    if (!sort?.key.startsWith("reviewer_")) return;
+    const stillShown = displayedReviewers.some((r) => `reviewer_${r.id}` === sort.key);
+    if (!stillShown) setSort(null);
+  }, [sort, displayedReviewers]);
 
   // Guards against a double-fire (e.g. Enter then blur) creating the same row twice
   const creatingRowsRef = useRef(new Set());
@@ -928,6 +997,10 @@ const BandReviewTable = forwardRef(({ bands: initialBands, isLoading: bandsLoadi
         hideOtherReviewers={hideOtherReviewers}
         listeningPartyMode={listeningPartyMode}
       />
+
+      {hideRatedByMe && bands.length > 0 && sortedBands.length === 0 && (
+        <div className="review-empty-state">You've rated every band in this lineup.</div>
+      )}
 
       <Stack alignItems="center" margin="20px">
         <StyledPagination
